@@ -49,7 +49,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import colorchooser, ttk
 
-VERSION = "1.0.8"  # exe 배포판 — 올리고 desk_cal_release.py를 돌리면 설치된 exe들이 받아 간다
+VERSION = "1.0.9"  # exe 배포판 — 올리고 desk_cal_release.py를 돌리면 설치된 exe들이 받아 간다
 REPO = "abcaba123/nabu-desk-cal"
 FROZEN = getattr(sys, "frozen", False)
 INSTALL = Path(os.environ["LOCALAPPDATA"]) / "nabu-desk-cal" / "desk_cal.exe"
@@ -65,7 +65,8 @@ MUTEX = None
 # 「🎮 요즘 뜨는 게임」 표(game_watch)의 게임 = 종합게임 후보 상태 이름(11-17 사용자 「종합게임 하고 싶은것도 캘린더에」)
 HOT = "요즘 뜨는 게임"
 STATUS_ORDER = ["촬영 확정", "예정", "다음 순위", "후보", HOT, "조사 대기", "대기", "보류"]
-HIDE_STATUS = {"업로드됨", "제외"}
+CONFIRMED, PLAYED = "촬영 확정", "플레이함"   # 날짜를 넣으면 바로 촬영 확정 → 그 날이 지나면 notion_scout 30분 회차가 플레이함(12-02 사용자 「해당날 지나면 플레이 한거니까 일정표에 안뜨게」)
+HIDE_STATUS = {"업로드됨", "제외", PLAYED}
 # 후보 창 단계 버튼(10-27 사용자 「단계 3개로 묶기」) — 자동 수집 '대기' 행이 매일 늘어 기본은 확정+후보만
 STAGES = [("확정", {"촬영 확정", "예정"}), ("후보", {"다음 순위", "후보", HOT}), ("검토", None)]  # None = 나머지 전부(새 상태 포함)
 GAME_ORDER = ["마크", "GTA", "종합게임", "공통"]
@@ -299,13 +300,19 @@ def create_from_hot(row, iso):
     """뜨는 게임을 날짜에 넣으면 긴영상 후보에 종합게임 행으로 복사 — 그 표가 7일 뒤 지워도 일정은 남게.
     스팀 주소는 메모에만 — `링크` 칸은 notion_scout가 유튜브 영상으로 읽는 칸이다"""
     props = {"제목": {"title": [{"text": {"content": row["title"]}}]}, "게임": {"select": {"name": "종합게임"}},
-             "상태": {"select": {"name": "예정"}}, "촬영일": {"date": {"start": iso}},
+             "상태": {"select": {"name": CONFIRMED if iso else "예정"}},
              "메모": {"rich_text": [{"text": {"content": row["memo"]}}]}}
+    if iso:   # 날짜 없이 = 후보로만(공포 게임 「할래」 — 이미 나온 게임이라 출시일이 없다, 촬영일은 달력에서 고른다)
+        props["촬영일"] = {"date": {"start": iso}}
     return parse_row(notion("POST", "pages", {"parent": {"database_id": env()["NOTION_DB_LONG"]}, "properties": props}))
 
 
 def set_shoot(page_id, iso):
-    notion("PATCH", f"pages/{page_id}", {"properties": {"촬영일": {"date": {"start": iso} if iso else None}}})
+    """날짜를 넣으면 상태도 같이 「촬영 확정」(12-02 사용자 「일정표에 넣으면 바꿔야지 예정이에서」). 날짜를 빼면 상태는 그대로"""
+    props = {"촬영일": {"date": {"start": iso} if iso else None}}
+    if iso:
+        props["상태"] = {"select": {"name": CONFIRMED}}
+    notion("PATCH", f"pages/{page_id}", {"properties": props})
 
 
 def set_title(page_id, title):
@@ -735,6 +742,8 @@ class DeskCal:
                     for r in self.rows:
                         if r["id"] == msg[1]:
                             r["shoot"] = msg[2]
+                            if msg[2]:
+                                r["status"] = CONFIRMED
                     jsave("notion_cache.json", {"at": self.synced, "rows": self.rows})
                     if msg[2] and self.popup:  # 골랐으면 창 닫기, 뺐으면 창 그대로
                         self.popup.close()
